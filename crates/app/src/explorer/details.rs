@@ -612,7 +612,7 @@ impl Explorer {
             }
             Col::Size => {
                 let text = super::view::cells::size_text(entry, self.folder_size(&entry.name)).0;
-                let pad = if crate::prefs::folder_size_bars() {
+                let pad = if crate::prefs::folder_size_bars() && entry.is_dir_like() {
                     theme::s_8()
                 } else {
                     px(0.)

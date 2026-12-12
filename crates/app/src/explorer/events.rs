@@ -140,6 +140,9 @@ impl Explorer {
             AppEvent::FolderSize { dir, name, bytes } => {
                 self.handle_folder_size(&dir, name, bytes, cx);
             }
+            AppEvent::FolderSizeProgress { dir, name, bytes } => {
+                self.handle_folder_size_progress(&dir, name, bytes, cx);
+            }
             AppEvent::StatusFolderTotal { request, bytes } => {
                 self.handle_status_total(request, bytes, cx);
             }

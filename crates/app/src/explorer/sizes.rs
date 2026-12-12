@@ -47,7 +47,9 @@ pub(crate) const REUSE_FOR: Duration = Duration::from_mins(10);
 /// Levels below each subfolder whose totals a walk also keeps.
 const SEED_DEPTH: usize = 2;
 /// Folder walks running at once, app-wide (each is one low-priority thread).
-const WALKS_AT_ONCE: usize = 2;
+const WALKS_AT_ONCE: usize = 4;
+/// Minimum interval between live intermediate size updates while walking a large folder.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 /// Cached sizes kept; beyond this the expired ones go, then all.
 const CACHE_MAX: usize = 100_000;
 
@@ -280,15 +282,15 @@ pub(crate) struct FolderSizes {
     bar_scale: Option<BarScale>,
 }
 
-/// Subfolders for one tab's worker thread to compute, in order. The thread runs while there is
-/// work and quits when the queue is empty; adding more starts it again.
+/// Subfolders for one tab's worker threads to compute. Up to [`WALKS_AT_ONCE`] threads pull from
+/// the queue concurrently so one huge folder does not block smaller siblings behind it.
 struct SizeQueue {
     dir: PathBuf,
     /// Take sizes another tab computed meanwhile (not after F5)
     reuse: bool,
     cancel: AtomicBool,
-    /// The queue, and whether a thread is working on it.
-    todo: Mutex<(Todo, bool)>,
+    /// The queue, and how many worker threads are currently active on it.
+    todo: Mutex<(Todo, usize)>,
 }
 
 type Todo = VecDeque<(Arc<str>, Option<SystemTime>)>;
@@ -317,6 +319,14 @@ impl SizeWorker {
         });
     }
 
+    fn send_progress(&self, name: &Arc<str>, bytes: u64) {
+        let _ = self.tx.send(AppEvent::FolderSizeProgress {
+            dir: self.queue.dir.clone(),
+            name: Arc::clone(name),
+            bytes,
+        });
+    }
+
     const fn finish(&mut self) {
         self.finished = true;
     }
@@ -324,21 +334,24 @@ impl SizeWorker {
 
 impl Drop for SizeWorker {
     fn drop(&mut self) {
-        if self.finished {
-            return;
-        }
         let lost: Vec<Arc<str>> = {
             let mut todo = self.queue.todo.lock();
-            // No thread works on the queue anymore: the next request starts one.
-            todo.1 = false;
+            todo.1 = todo.1.saturating_sub(1);
+            if self.finished {
+                return;
+            }
             match self.current.take() {
                 Some(name) if self.started => vec![name],
-                current => current
+                current if todo.1 == 0 => current
                     .into_iter()
                     .chain(todo.0.drain(..).map(|(name, _)| name))
                     .collect(),
+                current => current.into_iter().collect(),
             }
         };
+        if lost.is_empty() {
+            return;
+        }
         log::warn!(
             "folder sizes stopped in {}: {} left unknown",
             self.queue.dir.display(),
@@ -501,8 +514,8 @@ impl Explorer {
         self.sync_size_bar_scale();
     }
 
-    /// Recomputes the cached maximum item size for proportional size bars when the listing or
-    /// known folder sizes changed. Does nothing when size bars are off.
+    /// Recomputes the cached maximum folder size for proportional size bars when known folder
+    /// sizes changed. Does nothing when size bars are off.
     fn sync_size_bar_scale(&mut self) {
         if !crate::prefs::folder_size_bars() {
             return;
@@ -518,13 +531,6 @@ impl Explorer {
         {
             return;
         }
-        let max_file = model
-            .entries
-            .iter()
-            .filter(|e| !e.is_dir_like())
-            .map(|e| e.size)
-            .max()
-            .unwrap_or(0);
         let max_dir = self
             .folder_sizes
             .sizes
@@ -536,7 +542,7 @@ impl Explorer {
         self.folder_sizes.bar_scale = Some(BarScale {
             version: model.version,
             rev,
-            max_bytes: max_file.max(max_dir),
+            max_bytes: max_dir,
         });
     }
 
@@ -633,13 +639,16 @@ impl Explorer {
         let Some(queue) = self.folder_sizes.queue.clone() else {
             return;
         };
-        let start = {
+        let to_start = {
             let mut guard = queue.todo.lock();
             guard.0.extend(todo);
-            !std::mem::replace(&mut guard.1, true)
+            let want = guard.0.len().min(WALKS_AT_ONCE);
+            let add = want.saturating_sub(guard.1);
+            guard.1 += add;
+            add
         };
-        if start {
-            self.start_size_worker(queue, cx);
+        for _ in 0..to_start {
+            self.start_size_worker(Arc::clone(&queue), cx);
         }
     }
 
@@ -752,14 +761,7 @@ impl Explorer {
                         .collect()
                 });
             loop {
-                let next = {
-                    let mut guard = queue.todo.lock();
-                    let next = guard.0.pop_front();
-                    if next.is_none() {
-                        guard.1 = false;
-                    }
-                    next
-                };
+                let next = queue.todo.lock().0.pop_front();
                 let Some((name, modified)) = next else {
                     worker.finish();
                     return;
@@ -788,12 +790,30 @@ impl Explorer {
                 let bytes = if reused.is_some() {
                     reused
                 } else {
+                    let mut done_children = 0u64;
+                    let mut current_child = 0u64;
+                    let mut last_reported = 0u64;
+                    let mut last_sent = Instant::now();
                     let size = arke_core::dirsize::dir_size_tree(
                         &*fs,
                         &full,
                         SEED_DEPTH,
                         cancel,
-                        &mut |sub| shared.put(sub.path, sub.size.bytes, sub.modified),
+                        &mut |sub| {
+                            if sub.path.parent() == Some(full.as_path()) {
+                                done_children = done_children.saturating_add(sub.size.bytes);
+                                current_child = 0;
+                            } else {
+                                current_child = current_child.saturating_add(sub.size.bytes);
+                            }
+                            shared.put(sub.path, sub.size.bytes, sub.modified);
+                            let partial = done_children.saturating_add(current_child);
+                            if partial > last_reported && last_sent.elapsed() >= PROGRESS_INTERVAL {
+                                last_reported = partial;
+                                last_sent = Instant::now();
+                                worker.send_progress(&name, partial);
+                            }
+                        },
                     );
                     if cancel.load(Ordering::Relaxed) {
                         worker.finish();
@@ -809,6 +829,33 @@ impl Explorer {
                 worker.send(name, bytes);
             }
         });
+    }
+
+    /// Intermediate size while a large subfolder is still walking: keeps it in `pending` so the
+    /// UI shows a live growing size and bar without waiting for the whole tree to finish.
+    pub(super) fn handle_folder_size_progress(
+        &mut self,
+        dir: &Path,
+        name: Arc<str>,
+        bytes: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if self.folder_sizes.dir.as_deref() != Some(dir)
+            || !self.folder_sizes.pending.contains(&name)
+        {
+            return;
+        }
+        if self
+            .folder_sizes
+            .sizes
+            .get(&name)
+            .is_some_and(|&known| known >= bytes)
+        {
+            return;
+        }
+        Arc::make_mut(&mut self.folder_sizes.sizes).insert(name, bytes);
+        self.folder_sizes.rev += 1;
+        cx.notify();
     }
 
     pub(super) fn handle_folder_size(
@@ -834,14 +881,15 @@ impl Explorer {
         }
         // A worker that stopped on a folder (see `SizeWorker`) left the rest queued: go on.
         if let Some(queue) = self.folder_sizes.queue.clone() {
-            let restart = {
+            let to_start = {
                 let mut todo = queue.todo.lock();
-                let idle = !todo.0.is_empty() && !todo.1;
-                todo.1 |= idle;
-                idle
+                let want = todo.0.len().min(WALKS_AT_ONCE);
+                let add = want.saturating_sub(todo.1);
+                todo.1 += add;
+                add
             };
-            if restart {
-                self.start_size_worker(queue, cx);
+            for _ in 0..to_start {
+                self.start_size_worker(Arc::clone(&queue), cx);
             }
         }
         // Re-sort when sorting by size (always once when everything is done).
@@ -911,29 +959,24 @@ impl Explorer {
         }
     }
 
-    /// Proportional size bar fraction (0..=1) for `entry` in Details view, or `None` when size
-    /// bars are off or the item has no positive known size.
+    /// Proportional size bar fraction (0..=1) for folder `entry` in Details view, or `None` for
+    /// files, when size bars are off, or when the folder has no positive known size.
     pub(crate) fn size_bar_fraction(
         &self,
         entry: &arke_core::Entry,
         folder: FolderSize,
     ) -> Option<f32> {
-        if !crate::prefs::folder_size_bars() {
+        if !crate::prefs::folder_size_bars() || !entry.is_dir_like() {
             return None;
         }
-        let bytes = if entry.is_dir_like() {
-            match folder {
-                FolderSize::Known { bytes, .. } => bytes,
-                FolderSize::Computing | FolderSize::Unknown => return None,
-            }
-        } else {
-            entry.size
+        let FolderSize::Known { bytes, .. } = folder else {
+            return None;
         };
         if bytes == 0 {
             return None;
         }
-        // Nested rows in the Details tree scale against their parent folder when known;
-        // top-level rows scale against the largest known item in the current folder.
+        // Nested folders in the Details tree scale against their parent folder when known;
+        // top-level folders scale against the largest known folder in the current directory.
         let denom = arke_core::tree::parent(&entry.name)
             .and_then(|parent| self.folder_sizes.sizes.get(parent).copied())
             .filter(|&b| b > 0)

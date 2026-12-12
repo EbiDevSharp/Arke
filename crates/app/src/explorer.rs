@@ -420,6 +420,12 @@ pub(crate) enum AppEvent {
         name: Arc<str>,
         bytes: Option<u64>,
     },
+    /// Intermediate size while a large subfolder is still being walked.
+    FolderSizeProgress {
+        dir: PathBuf,
+        name: Arc<str>,
+        bytes: u64,
+    },
     CompressDone {
         job: u64,
         result: Result<arke_core::archive::CompressSummary, arke_core::archive::ArchiveError>,

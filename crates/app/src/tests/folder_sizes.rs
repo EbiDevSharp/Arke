@@ -684,7 +684,11 @@ fn size_bars_reflect_relative_sizes_when_enabled(cx: &mut TestAppContext) {
     view.update(cx, |v, _| {
         assert_eq!(fraction_of(v, "big"), Some(1.0));
         assert_eq!(fraction_of(v, "half"), Some(0.5));
-        assert_eq!(fraction_of(v, "quarter.bin"), Some(0.25));
+        assert_eq!(
+            fraction_of(v, "quarter.bin"),
+            None,
+            "files do not show size bars"
+        );
         assert_eq!(fraction_of(v, "empty"), None);
     });
 
