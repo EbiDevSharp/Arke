@@ -734,6 +734,16 @@ pub(super) static ROWS: &[Row] = &[
     )
     .holds(on_off!(folder_sizes)),
     Row::new(
+        (P::Browsing, G::Shown, 75),
+        "folder-size-bars",
+        "settings.folder_size_bars",
+        files::folder_size_bars,
+    )
+    .when(|p| p.s.folder_sizes)
+    .sub()
+    .words(&["bar", "progress", "graph"])
+    .holds(on_off!(folder_size_bars)),
+    Row::new(
         (P::Browsing, G::Clicking, 10),
         "single-click",
         "settings.single_click",

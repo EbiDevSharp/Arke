@@ -243,6 +243,15 @@ impl Drop for TotalWalk {
     }
 }
 
+/// Cached largest top-level item size for proportional size bars, keyed by listing version and
+/// folder-size revision so `render` never scans the listing.
+#[derive(Clone, Copy, Debug)]
+struct BarScale {
+    version: u64,
+    rev: u64,
+    max_bytes: u64,
+}
+
 /// Sizes of subfolders in this tab's current folder.
 #[derive(Default)]
 pub(crate) struct FolderSizes {
@@ -267,6 +276,8 @@ pub(crate) struct FolderSizes {
     /// Tree revision and listing version when the expanded folders were last looked at
     /// ([`Explorer::track_expanded_folders`])
     tree_checked: Option<(u64, u64)>,
+    /// Cached scale for proportional size bars in Details view.
+    bar_scale: Option<BarScale>,
 }
 
 /// Subfolders for one tab's worker thread to compute, in order. The thread runs while there is
@@ -361,6 +372,7 @@ impl FolderSizes {
         self.waiting.clear();
         self.seen.clear();
         self.tree_checked = None;
+        self.bar_scale = None;
         if !self.sizes.is_empty() {
             self.sizes = Arc::default();
             self.rev += 1;
@@ -438,6 +450,7 @@ impl Explorer {
             self.refresh_changed_sizes();
             self.track_expanded_folders(cx);
             self.request_needed_sizes(cx);
+            self.sync_size_bar_scale();
             return;
         }
         let path = model.path.clone();
@@ -485,6 +498,46 @@ impl Explorer {
         // With previous values, sort by them first when sorting by size.
         self.ensure_sorted(cx);
         self.request_needed_sizes(cx);
+        self.sync_size_bar_scale();
+    }
+
+    /// Recomputes the cached maximum item size for proportional size bars when the listing or
+    /// known folder sizes changed. Does nothing when size bars are off.
+    fn sync_size_bar_scale(&mut self) {
+        if !crate::prefs::folder_size_bars() {
+            return;
+        }
+        let Some(model) = self.model.as_ref().filter(|m| m.complete) else {
+            return;
+        };
+        let rev = self.folder_sizes.rev;
+        if self
+            .folder_sizes
+            .bar_scale
+            .is_some_and(|s| s.version == model.version && s.rev == rev)
+        {
+            return;
+        }
+        let max_file = model
+            .entries
+            .iter()
+            .filter(|e| !e.is_dir_like())
+            .map(|e| e.size)
+            .max()
+            .unwrap_or(0);
+        let max_dir = self
+            .folder_sizes
+            .sizes
+            .iter()
+            .filter(|(name, _)| arke_core::tree::parent(name).is_none())
+            .map(|(_, &bytes)| bytes)
+            .max()
+            .unwrap_or(0);
+        self.folder_sizes.bar_scale = Some(BarScale {
+            version: model.version,
+            rev,
+            max_bytes: max_file.max(max_dir),
+        });
     }
 
     /// Hands waiting subfolders to the worker when something needs them: sorting by size (all),
@@ -856,6 +909,37 @@ impl Explorer {
             None if pending => FolderSize::Computing,
             None => FolderSize::Unknown,
         }
+    }
+
+    /// Proportional size bar fraction (0..=1) for `entry` in Details view, or `None` when size
+    /// bars are off or the item has no positive known size.
+    pub(crate) fn size_bar_fraction(
+        &self,
+        entry: &arke_core::Entry,
+        folder: FolderSize,
+    ) -> Option<f32> {
+        if !crate::prefs::folder_size_bars() {
+            return None;
+        }
+        let bytes = if entry.is_dir_like() {
+            match folder {
+                FolderSize::Known { bytes, .. } => bytes,
+                FolderSize::Computing | FolderSize::Unknown => return None,
+            }
+        } else {
+            entry.size
+        };
+        if bytes == 0 {
+            return None;
+        }
+        // Nested rows in the Details tree scale against their parent folder when known;
+        // top-level rows scale against the largest known item in the current folder.
+        let denom = arke_core::tree::parent(&entry.name)
+            .and_then(|parent| self.folder_sizes.sizes.get(parent).copied())
+            .filter(|&b| b > 0)
+            .or_else(|| self.folder_sizes.bar_scale.map(|s| s.max_bytes))
+            .filter(|&b| b > 0)?;
+        Some((bytes as f32 / denom as f32).clamp(0., 1.))
     }
 }
 

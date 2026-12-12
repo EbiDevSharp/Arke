@@ -612,19 +612,62 @@ pub(in crate::explorer) fn hit_location(base: Option<&Path>, hit: &arke_core::Se
 pub(in crate::explorer) fn size_cell(
     entry: &Entry,
     folder: super::super::sizes::FolderSize,
+    bar: Option<f32>,
 ) -> impl IntoElement {
     let (text, subtle) = size_text(entry, folder);
-    div()
+    let cell = div()
         .w(crate::prefs::size_width())
         .flex_none()
         .flex()
+        .items_center()
         .justify_end()
         .text_color(if subtle {
             theme::text_subtle()
         } else {
             theme::text_muted()
-        })
-        .child(text)
+        });
+    let Some(fraction) = bar else {
+        return cell.child(text);
+    };
+    let fill = fraction.clamp(0., 1.);
+    let inset = theme::row_wash_inset();
+    cell.debug_selector(|| "size-bar".to_owned())
+        .relative()
+        .h_full()
+        .px(theme::s_4())
+        .rounded(theme::r_4())
+        .overflow_hidden()
+        // Soft accent fill behind the size text, keeping neighbouring rows separated by the
+        // same vertical inset as `row_wash`.
+        .child(
+            div()
+                .absolute()
+                .top(inset)
+                .bottom(inset)
+                .left_0()
+                .w(gpui::relative(fill))
+                .rounded(theme::r_4())
+                .bg(theme::size_bar_fill()),
+        )
+        // Progress bar along the bottom edge, matching Arke's drive and operation progress bars.
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(inset)
+                .h(theme::size_bar_h())
+                .rounded(theme::R_FULL)
+                .bg(theme::wash_strong())
+                .child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative(fill))
+                        .rounded(theme::R_FULL)
+                        .bg(theme::signal()),
+                ),
+        )
+        .child(div().relative().child(text))
 }
 
 /// The Size column's text, and whether it's dimmed (a folder's size still being computed).

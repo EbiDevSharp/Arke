@@ -612,7 +612,12 @@ impl Explorer {
             }
             Col::Size => {
                 let text = super::view::cells::size_text(entry, self.folder_size(&entry.name)).0;
-                text_w(&text, theme::fs_14())
+                let pad = if crate::prefs::folder_size_bars() {
+                    theme::s_8()
+                } else {
+                    px(0.)
+                };
+                text_w(&text, theme::fs_14()) + pad
             }
             Col::Type => text_w(&arke_core::format::type_label(entry), theme::fs_12()),
             Col::Extension => text_w(&shown_extension(entry), theme::fs_12()),
@@ -696,7 +701,11 @@ impl Explorer {
                     let text = self.date_text(time, crate::prefs::full_dates());
                     date_cell(text, crate::prefs::width(col)).into_any_element()
                 }
-                Col::Size => size_cell(entry, self.folder_size(&entry.name)).into_any_element(),
+                Col::Size => {
+                    let folder = self.folder_size(&entry.name);
+                    let bar = self.size_bar_fraction(entry, folder);
+                    size_cell(entry, folder, bar).into_any_element()
+                }
                 Col::Type => text_cell(col, arke_core::format::type_label(entry)),
                 Col::Extension => text_cell(col, shown_extension(entry)),
                 // In the UI font a dash is narrow, and `rw-------` reads as a short smudge.

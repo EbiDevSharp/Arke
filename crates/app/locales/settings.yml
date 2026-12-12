@@ -2833,6 +2833,28 @@ settings.folder_sizes_desc:
   ru: "Только локальные диски"
   fr: "Lecteurs locaux uniquement"
   ko: "로컬 드라이브만"
+settings.folder_size_bars:
+  en: "Show size bars"
+  zh-TW: "顯示大小比例條"
+  zh-CN: "显示大小比例条"
+  de: Größenbalken anzeigen
+  es: Mostrar barras de tamaño
+  pt-BR: Mostrar barras de tamanho
+  ja: サイズ バーを表示
+  ru: "Показывать шкалы размера"
+  fr: "Afficher les barres de taille"
+  ko: "크기 막대 표시"
+settings.folder_size_bars_desc:
+  en: "Proportional progress bars in the Size column"
+  zh-TW: "在大小欄顯示相對比例進度條"
+  zh-CN: "在大小列显示相对比例进度条"
+  de: Proportionale Balken in der Spalte Größe
+  es: Barras proporcionales en la columna Tamaño
+  pt-BR: Barras proporcionais na coluna Tamanho
+  ja: サイズ列に相対的なプログレス バーを表示
+  ru: "Пропорциональные шкалы в столбце «Размер»"
+  fr: "Barres proportionnelles dans la colonne Taille"
+  ko: "크기 열에 비례 진행 막대 표시"
 settings.about:
   en: "About and updates"
   zh-TW: "關於與更新"

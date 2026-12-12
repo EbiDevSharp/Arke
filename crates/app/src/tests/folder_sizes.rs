@@ -622,3 +622,86 @@ fn a_folder_size_walk_that_panics_still_lets_the_list_sort(cx: &mut TestAppConte
         crate::explorer::FolderSize::Unknown
     );
 }
+
+/// Proportional size bars are off by default; when switched on, each positive-sized item scales
+/// against the largest known item in the folder without extra walks.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn size_bars_reflect_relative_sizes_when_enabled(cx: &mut TestAppContext) {
+    use crate::explorer::FolderSize;
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\bars",
+        vec![
+            dir("big"),
+            dir("half"),
+            dir("empty"),
+            file("quarter.bin", 250),
+        ],
+    );
+    fs.insert_dir(r"C:\bars\big", vec![file("a", 1000)]);
+    fs.insert_dir(r"C:\bars\half", vec![file("b", 500)]);
+    fs.insert_dir(r"C:\bars\empty", vec![]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\bars");
+    wait_until(cx, &view, "load", loaded(r"C:\bars"));
+    wait_until(cx, &view, "sizes", |v| {
+        matches!(v.folder_size("big"), FolderSize::Known { bytes: 1000, .. })
+            && matches!(v.folder_size("half"), FolderSize::Known { bytes: 500, .. })
+            && matches!(v.folder_size("empty"), FolderSize::Known { bytes: 0, .. })
+    });
+
+    let fraction_of = |v: &Explorer, name: &str| {
+        let entry = v
+            .model
+            .as_ref()
+            .expect("loaded")
+            .entries
+            .iter()
+            .find(|e| &*e.name == name)
+            .expect("entry exists");
+        v.size_bar_fraction(entry, v.folder_size(name))
+    };
+
+    // Off by default.
+    view.update(cx, |v, _| {
+        assert_eq!(fraction_of(v, "big"), None);
+        assert_eq!(fraction_of(v, "quarter.bin"), None);
+    });
+
+    // Enable size bars through settings and let a frame sync the cached scale.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.folder_size_bars = true, cx);
+        });
+        let settings = crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .clone();
+        crate::prefs::apply(&settings, cx);
+    });
+    cx.run_until_parked();
+
+    view.update(cx, |v, _| {
+        assert_eq!(fraction_of(v, "big"), Some(1.0));
+        assert_eq!(fraction_of(v, "half"), Some(0.5));
+        assert_eq!(fraction_of(v, "quarter.bin"), Some(0.25));
+        assert_eq!(fraction_of(v, "empty"), None);
+    });
+
+    // Turning folder sizes off also disables the bars.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.folder_sizes = false, cx);
+        });
+        let settings = crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .clone();
+        crate::prefs::apply(&settings, cx);
+    });
+    cx.run_until_parked();
+
+    view.update(cx, |v, _| {
+        assert_eq!(fraction_of(v, "big"), None);
+    });
+}

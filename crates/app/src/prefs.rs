@@ -25,6 +25,7 @@ static SHOW_EXTENSION: AtomicBool = AtomicBool::new(false);
 static SHOW_ATTRIBUTES: AtomicBool = AtomicBool::new(false);
 static SHOW_LINK_TARGET: AtomicBool = AtomicBool::new(false);
 static SHOW_DIMENSIONS: AtomicBool = AtomicBool::new(false);
+static FOLDER_SIZE_BARS: AtomicBool = AtomicBool::new(false);
 static SINGLE_CLICK: AtomicBool = AtomicBool::new(false);
 static POINT_TO_SELECT: AtomicBool = AtomicBool::new(true);
 /// Dragged column widths (px, 0 = default), in [`Col`] order
@@ -496,6 +497,10 @@ pub(crate) fn apply(settings: &Settings, cx: &mut App) {
         (&SHOW_ATTRIBUTES, settings.show_attributes),
         (&SHOW_LINK_TARGET, settings.show_link_target),
         (&SHOW_DIMENSIONS, settings.show_dimensions),
+        (
+            &FOLDER_SIZE_BARS,
+            settings.folder_sizes && settings.folder_size_bars,
+        ),
     ] {
         changed |= slot.swap(value, Ordering::Relaxed) != value;
     }
@@ -582,6 +587,11 @@ pub(crate) fn show_type() -> bool {
 
 pub(crate) fn show_size() -> bool {
     SHOW_SIZE.load(Ordering::Relaxed)
+}
+
+/// Draw proportional size bars inside the Size column in Details view.
+pub(crate) fn folder_size_bars() -> bool {
+    FOLDER_SIZE_BARS.load(Ordering::Relaxed)
 }
 
 /// Open on single click (on release; select with Ctrl/Shift click, marquee or keyboard).

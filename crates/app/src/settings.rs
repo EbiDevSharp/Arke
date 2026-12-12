@@ -1028,6 +1028,8 @@ pub(crate) struct Settings {
     pub(crate) double_click_up: bool,
     /// Compute folder sizes in the background (local disks only).
     pub(crate) folder_sizes: bool,
+    /// Show proportional size bars in the Size column of Details view.
+    pub(crate) folder_size_bars: bool,
     /// Treat dot-prefixed items (`.git`, `.vscode`) as hidden.
     pub(crate) hide_dotfiles: bool,
     /// Show protected system files (hidden + system). Hidden by default even when hidden items are shown.
@@ -1267,6 +1269,7 @@ impl Default for Settings {
             external_copy: String::new(),
             double_click_up: false,
             folder_sizes: true,
+            folder_size_bars: false,
             // As every Linux file manager does: the home folder is full of them.
             hide_dotfiles: cfg!(unix),
             show_protected: false,

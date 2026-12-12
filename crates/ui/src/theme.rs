@@ -450,6 +450,8 @@ scaled!(col_name_max, 480.);
 scaled!(col_modified, 140.);
 scaled!(col_type, 130.);
 scaled!(col_size, 84.);
+// Thickness of the proportional size bar's accent line in the Size column.
+scaled!(size_bar_h, 2.);
 scaled!(col_extension, 72.);
 scaled!(col_attributes, 64.);
 scaled!(col_permissions, 90.);
@@ -1649,6 +1651,11 @@ pub fn usage_fill(used: f32) -> Rgba {
     } else {
         signal()
     }
+}
+/// Soft accent fill behind the Size column's text when proportional size bars are enabled:
+/// keeps the size text legible in both light and dark themes while following the active accent.
+pub fn size_bar_fill() -> Rgba {
+    alpha(signal(), if is_dark() { 0.16 } else { 0.12 })
 }
 /// Error InfoBar fill; text on it stays `text()` (>= 10:1), only the icon uses `danger()`.
 pub fn danger_surface() -> Rgba {
